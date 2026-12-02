@@ -1,0 +1,12 @@
+.DS_Store
+*.log
+server/data/
+
+# Android build outputs and local IDE files
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+
+measurements/raw/
