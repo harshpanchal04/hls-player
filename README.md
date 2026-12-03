@@ -21,19 +21,21 @@ A native Android HLS video player with an adaptive-bitrate stats overlay and "co
 ## Features
 
 - HLS playback with Media3 ExoPlayer
-- Adaptive-bitrate stats overlay: bitrate, resolution, startup time, bitrate switches, rebuffers, dropped frames
+- Adaptive-bitrate stats overlay: declared variant bitrate, bandwidth estimate, resolution, startup time, bitrate switches, rebuffers, dropped frames
 - Continue watching, with progress stored by the Go API
 - Catalog served by the Go API
 
 ## Results
 
-| Network profile | Runs | Startup (ms) | Bitrate switches | Rebuffers | Rebuffer time (ms) | Final bitrate (kbps) |
-|---|---|---|---|---|---|---|
-| full | pending | pending | pending | pending | pending | pending |
-| 4g-like | pending | pending | pending | pending | pending | pending |
-| 3g-like | pending | pending | pending | pending | pending | pending |
+Results: run scripts/measure.sh; numbers are added here from measurements/results.md.
 
-Values are medians across runs. Measured on an Android emulator with scripts/measure.sh; numbers are filled only from that script's output.
+Startup is measured from playWhenReady=true to the first rendered frame. It excludes app launch, the /catalog fetch and Compose composition.
+
+Network profiles (emulator `network speed` / `network delay`): `full` (full/none), `hsdpa` (hsdpa/umts), `umts` (umts/umts). Runs are interleaved across profiles. The bitrate column is the declared bitrate of the final variant, not measured throughput; measured bandwidth is reported separately as an estimate.
+
+### Why not PlaybackStatsListener?
+
+Media3's `PlaybackStatsListener` is attached as a cross-check and its values are logged as `ps_join_ms`, `ps_rebuffers` and `ps_rebuffer_ms`. The reported numbers come from `PlaybackMetrics` instead because it has explicit, documented definitions (what counts as a rebuffer, how seeks and the initial buffering are treated, how a stall still open at the end is closed) and is a pure Kotlin class with JVM unit tests for each rule. A library statistic whose edge cases are not under test is harder to defend when a number looks odd.
 
 ## Run locally
 

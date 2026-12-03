@@ -3,6 +3,8 @@ package dev.harshpanchal.hlsplayer.ui.nav
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -40,17 +42,26 @@ fun HlsApp(
         if (playRequest != null) {
             navController.navigate(Routes.player(playRequest.videoId, playRequest.autoplaySeconds)) {
                 popUpTo(Routes.CATALOG)
+                launchSingleTop = true
             }
             onPlayRequestConsumed()
         }
     }
 
     NavHost(navController = navController, startDestination = Routes.CATALOG) {
-        composable(Routes.CATALOG) {
+        composable(Routes.CATALOG) { entry ->
             val vm = viewModel<CatalogViewModel>(
                 factory = viewModelFactory { initializer { CatalogViewModel(container.repository) } },
             )
-            CatalogScreen(viewModel = vm, onPlay = { id -> navController.navigate(Routes.player(id)) })
+            CatalogScreen(
+                viewModel = vm,
+                onPlay = { id ->
+                    // Ignore taps that arrive while a transition is already running.
+                    if (entry.isResumed()) {
+                        navController.navigate(Routes.player(id)) { launchSingleTop = true }
+                    }
+                },
+            )
         }
         composable(
             route = Routes.PLAYER_PATTERN,
@@ -68,8 +79,12 @@ fun HlsApp(
                 videoId = videoId,
                 autoplaySeconds = autoplayS,
                 container = container,
-                onBack = { navController.popBackStack() },
+                onBack = { if (entry.isResumed()) navController.popBackStack() },
+                onFinished = { navController.popBackStack() },
             )
         }
     }
 }
+
+private fun LifecycleOwner.isResumed(): Boolean =
+    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)

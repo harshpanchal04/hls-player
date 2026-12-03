@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface PlayerUiState {
     data object Loading : PlayerUiState
@@ -36,9 +39,24 @@ class PlayerViewModel(
     private val _uiState = MutableStateFlow<PlayerUiState>(PlayerUiState.Loading)
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    private var lastPositionMs = 0L
+    private var lastDurationMs = 0L
+
+    private val saveMutex = Mutex()
+    private val saveSeq = AtomicLong(0)
+    private var lastSentSeq = 0L // guarded by saveMutex
+
     init {
         load()
     }
+
+    /**
+     * Where a newly created player should start: the most recent known position, not the one
+     * from when the screen first loaded. Matters when the player is rebuilt while this ViewModel
+     * survives (for example after the activity is recreated).
+     */
+    fun startPositionMs(): Long =
+        if (measurementMode) 0L else ResumePolicy.resumePositionMs(lastPositionMs, lastDurationMs)
 
     fun load() {
         viewModelScope.launch {
@@ -48,7 +66,10 @@ class PlayerViewModel(
                 _uiState.value = if (video == null) {
                     PlayerUiState.Error("Video \"$videoId\" not found")
                 } else {
-                    PlayerUiState.Ready(video, if (measurementMode) 0L else resumePosition(video))
+                    val start = if (measurementMode) 0L else resumePosition(video)
+                    lastPositionMs = start
+                    lastDurationMs = video.durationMs
+                    PlayerUiState.Ready(video, start)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -76,13 +97,22 @@ class PlayerViewModel(
     fun saveProgress(positionMs: Long, durationMs: Long) {
         if (measurementMode || durationMs <= 0L || positionMs < 0L) return
         val position = positionMs.coerceAtMost(durationMs)
+        lastPositionMs = position
+        lastDurationMs = durationMs
+        val seq = saveSeq.incrementAndGet()
         saveScope.launch {
-            try {
-                repository.saveProgress(videoId, position, durationMs)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "progress save failed", e)
+            // Serialised, and a save that lost the race to a newer one is dropped, so PUTs
+            // cannot reach the server out of order.
+            saveMutex.withLock {
+                if (seq < lastSentSeq) return@withLock
+                lastSentSeq = seq
+                try {
+                    repository.saveProgress(videoId, position, durationMs)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "progress save failed", e)
+                }
             }
         }
     }

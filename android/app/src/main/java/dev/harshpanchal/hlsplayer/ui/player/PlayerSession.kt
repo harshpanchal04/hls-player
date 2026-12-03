@@ -1,15 +1,17 @@
 package dev.harshpanchal.hlsplayer.ui.player
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.PlaybackStatsListener
 import dev.harshpanchal.hlsplayer.data.Video
+import dev.harshpanchal.hlsplayer.metrics.CrossCheck
 import dev.harshpanchal.hlsplayer.metrics.MetricsAnalyticsListener
-import dev.harshpanchal.hlsplayer.metrics.MonotonicClock
 import dev.harshpanchal.hlsplayer.metrics.PlaybackMetrics
 
 /**
@@ -26,8 +28,11 @@ class PlayerSession(
     startPositionMs: Long,
     private val onPause: (positionMs: Long, durationMs: Long) -> Unit,
 ) {
-    val metrics = PlaybackMetrics(MonotonicClock)
+    val metrics = PlaybackMetrics()
     val analytics = MetricsAnalyticsListener(video.id, metrics)
+
+    // Cross-check only: Media3's own session statistics, logged next to our numbers.
+    private val platformStats = PlaybackStatsListener(/* keepHistory = */ false, /* callback = */ null)
 
     val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build()
 
@@ -39,6 +44,7 @@ class PlayerSession(
         player.setAudioAttributes(AudioAttributes.DEFAULT, /* handleAudioFocus = */ true)
         player.setHandleAudioBecomingNoisy(true)
         player.addAnalyticsListener(analytics)
+        player.addAnalyticsListener(platformStats)
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) onPause(positionMs(), durationMs())
@@ -50,6 +56,8 @@ class PlayerSession(
         })
         player.setMediaItem(MediaItem.fromUri(video.hlsUrl), startPositionMs)
         player.prepare()
+        // Startup is measured from here, on the same clock base as EventTime.realtimeMs.
+        analytics.playRequested(SystemClock.elapsedRealtime())
         player.playWhenReady = true
     }
 
@@ -72,12 +80,31 @@ class PlayerSession(
         if (!released) player.pause()
     }
 
-    fun release() {
+    /** Re-prepares after a playback error. */
+    fun retry() {
+        if (released) return
+        analytics.clearError()
+        player.prepare()
+    }
+
+    /** @param completed true only when a measurement run reached its target playback time. */
+    fun release(completed: Boolean = false) {
         if (released) return
         positionMs()
         durationMs()
         released = true
-        analytics.logSummary()
+
+        val dropped = player.videoDecoderCounters?.let {
+            it.ensureUpdated()
+            it.droppedBufferCount
+        }
+        val stats = platformStats.combinedPlaybackStats
+        val crossCheck = CrossCheck(
+            joinMs = stats.meanJoinTimeMs.let { if (it == C.TIME_UNSET) -1L else it },
+            rebuffers = stats.totalRebufferCount,
+            rebufferMs = stats.totalRebufferTimeMs,
+        )
+        analytics.logSummary(SystemClock.elapsedRealtime(), completed, dropped, crossCheck)
         player.release()
     }
 }

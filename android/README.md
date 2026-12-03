@@ -46,7 +46,7 @@ There is no authentication. All progress is stored for the fixed user id `demo`
   5 s and more than 10 s before the end. Progress is saved (`PUT /progress/demo/{video}`) every 5 s
   while playing, on pause, when the app is backgrounded, and when leaving the screen. Save failures
   are logged and ignored.
-- Stats overlay (the "Stats" button): current bitrate (kbps) and resolution, startup time, bitrate
+- Stats overlay (the "Stats" button): final variant bitrate (declared, kbps), bandwidth estimate (kbps) and resolution, startup time, bitrate
   switches, rebuffer count, total rebuffer time, dropped frames.
 
 ### Player lifecycle
@@ -60,7 +60,7 @@ resumes from the saved position.
 
 ## Metrics log format
 
-`PlaybackMetrics` (pure Kotlin, injected clock) computes the metrics and `MetricsAnalyticsListener`
+`PlaybackMetrics` (pure Kotlin; every method takes its timestamp, taken from `EventTime.realtimeMs`, i.e. elapsed realtime) computes the metrics and `MetricsAnalyticsListener`
 maps Media3 callbacks onto it. Every change logs one logcat line with tag `HLSMETRIC`:
 
 ```
@@ -68,7 +68,22 @@ HLSMETRIC event=<name> video=<id> startup_ms=<n|-1> bitrate_kbps=<n> height=<n> 
 ```
 
 Events: `play_requested`, `first_frame`, `format_changed`, `buffering_start`, `ready`, `seek`,
-`dropped_frames`, and `summary` (once, when the player is released).
+`dropped_frames`, `ended`, `idle`, `error` (adds ` code=<errorCodeName>`), and `summary` (once, when
+the player is released).
+
+The summary line appends these keys:
+
+```
+played_ms=<n> completed=<true|false> est_kbps=<n|-1> ps_join_ms=<n|-1> ps_rebuffers=<n|-1> ps_rebuffer_ms=<n|-1>
+```
+
+- `bitrate_kbps` is the declared bitrate of the final video variant (`Format.bitrate`), not measured
+  throughput. `est_kbps` is the last bandwidth estimate reported by the player.
+- `played_ms` is time spent actually playing. `completed=true` only when a measurement run
+  (`autoplay_s`) reached its target playback time; it is `false` when the run gave up or playback
+  errored.
+- `ps_*` come from Media3's `PlaybackStatsListener` as a cross-check (`-1` when unset). The
+  dropped-frame count in the summary is read from the decoder counters at release.
 
 Definitions:
 
@@ -76,9 +91,13 @@ Definitions:
 - A bitrate switch is a video format change whose bitrate differs from the previous one. The first
   format is not a switch.
 - A rebuffer is a buffering period that starts after the first frame was rendered and a READY was
-  seen, and is not caused by a seek. Initial buffering and buffering right after a seek (within 2 s
-  of the seek) are not rebuffers. `rebuffer_ms` is the sum of rebuffer durations, from buffering
-  start to the next READY.
+  seen, and is not caused by a seek. Initial buffering and buffering caused by a seek are not
+  rebuffers. In Media3 1.4 `seekTo` from READY masks the state to BUFFERING immediately, so the seek
+  mark is consumed at once; the 2 s window is only a safety net if no BUFFERING follows.
+  `rebuffer_ms` is the sum of rebuffer durations, from buffering start to the next READY. A stall
+  still open when playback ends, goes idle or the summary is written is closed at that moment.
+- `startup_ms` starts at `playWhenReady = true` and excludes app launch, the `/catalog` fetch and
+  composition.
 
 Read the lines with:
 
@@ -93,7 +112,9 @@ hlsplayer://play/{videoId}?autoplay_s=<seconds>
 ```
 
 Opens the player for `videoId`. With `autoplay_s`, the app counts that many seconds of actual
-playback, logs the `event=summary` line, releases the player and returns to the catalog. In this
+playback, logs the `event=summary` line with `completed=true`, releases the player and returns to
+the catalog. If playback never reaches that time, the app gives up after `3 * autoplay_s + 30`
+seconds, or immediately on a playback error, and logs the summary with `completed=false`. In this
 mode it starts from 0 and does not write progress, so repeated runs are comparable and leave the
 demo user's history untouched.
 

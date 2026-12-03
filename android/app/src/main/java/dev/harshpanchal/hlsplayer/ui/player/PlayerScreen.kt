@@ -51,6 +51,7 @@ fun PlayerScreen(
     autoplaySeconds: Int,
     container: AppContainer,
     onBack: () -> Unit,
+    onFinished: () -> Unit,
 ) {
     val measurement = autoplaySeconds > 0
     val viewModel = viewModel<PlayerViewModel>(
@@ -81,10 +82,10 @@ fun PlayerScreen(
             }
             is PlayerUiState.Ready -> PlayerContent(
                 video = s.video,
-                startPositionMs = s.startPositionMs,
                 autoplaySeconds = autoplaySeconds,
                 viewModel = viewModel,
                 onBack = onBack,
+                onFinished = onFinished,
             )
         }
     }
@@ -94,10 +95,10 @@ fun PlayerScreen(
 @Composable
 private fun PlayerContent(
     video: Video,
-    startPositionMs: Long,
     autoplaySeconds: Int,
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onFinished: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -106,7 +107,7 @@ private fun PlayerContent(
     // rotation, so the composition (and the player) survive rotation. On leaving the screen,
     // DisposableEffect saves progress and releases the player, so nothing leaks.
     val session = remember(video.id) {
-        PlayerSession(context, video, startPositionMs) { pos, dur -> viewModel.saveProgress(pos, dur) }
+        PlayerSession(context, video, viewModel.startPositionMs()) { pos, dur -> viewModel.saveProgress(pos, dur) }
     }
 
     DisposableEffect(session) {
@@ -137,16 +138,23 @@ private fun PlayerContent(
     LaunchedEffect(session, autoplaySeconds) {
         if (autoplaySeconds <= 0) return@LaunchedEffect
         val targetMs = autoplaySeconds * 1000L
+        // Give-up must stay below the 3*SECS+60 s timeout in scripts/measure.sh.
         val giveUpMs = targetMs * 3 + 30_000L
         var playedMs = 0L
         var waitedMs = 0L
-        while (playedMs < targetMs && waitedMs < giveUpMs) {
+        var completed = false
+        while (waitedMs < giveUpMs) {
             delay(TICK_MS)
             waitedMs += TICK_MS
+            if (session.analytics.error.value != null) break
             if (session.isPlaying) playedMs += TICK_MS
+            if (playedMs >= targetMs) {
+                completed = true
+                break
+            }
         }
-        session.release()
-        onBack()
+        session.release(completed)
+        onFinished()
     }
 
     var showStats by remember { mutableStateOf(false) }
@@ -160,6 +168,7 @@ private fun PlayerContent(
                     player = session.player
                     useController = true
                     keepScreenOn = true
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
             onRelease = { it.player = null },
@@ -170,6 +179,18 @@ private fun PlayerContent(
         ) {
             TextButton(onClick = { showStats = !showStats }) {
                 Text(if (showStats) "Hide stats" else "Stats", color = Color.White)
+            }
+        }
+        val errorCode by session.analytics.error.collectAsStateWithLifecycle()
+        errorCode?.let { code ->
+            Column(
+                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.75f)).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("Playback error ($code)", color = Color.White)
+                Button(onClick = session::retry) { Text("Retry") }
+                TextButton(onClick = onBack) { Text("Back") }
             }
         }
         if (showStats) {
@@ -195,7 +216,8 @@ private fun StatsOverlay(snapshot: MetricsSnapshot, modifier: Modifier = Modifie
             .padding(10.dp),
     ) {
         val style = MaterialTheme.typography.bodySmall
-        Text("Bitrate: ${snapshot.bitrateKbps} kbps", color = Color.White, style = style)
+        Text("Final variant bitrate (declared, kbps): ${snapshot.bitrateKbps}", color = Color.White, style = style)
+        Text("Est. bandwidth (kbps): ${if (snapshot.estKbps >= 0) snapshot.estKbps.toString() else "-"}", color = Color.White, style = style)
         Text("Resolution: $resolution", color = Color.White, style = style)
         Text("Startup: $startup", color = Color.White, style = style)
         Text("Bitrate switches: ${snapshot.switches}", color = Color.White, style = style)

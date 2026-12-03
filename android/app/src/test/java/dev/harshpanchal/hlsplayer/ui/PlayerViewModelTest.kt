@@ -7,6 +7,7 @@ import dev.harshpanchal.hlsplayer.data.Video
 import dev.harshpanchal.hlsplayer.ui.player.PlayerUiState
 import dev.harshpanchal.hlsplayer.ui.player.PlayerViewModel
 import dev.harshpanchal.hlsplayer.ui.player.ResumePolicy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -149,5 +150,47 @@ class PlayerViewModelTest {
         vm.saveProgress(30_000, duration)
         advanceUntilIdle()
         assertTrue(repo.saved.isEmpty())
+    }
+
+    @Test
+    fun nextPlayerStartsFromLastSavedPositionNotTheOriginalOne() = runTest(mainRule.dispatcher) {
+        savedAt(42_000)
+        val vm = newVm()
+        advanceUntilIdle()
+        assertEquals(42_000L, vm.startPositionMs())
+
+        vm.saveProgress(75_000, duration)
+        assertEquals(75_000L, vm.startPositionMs())
+
+        // Finished: restart from the beginning rather than the last 10 s.
+        vm.saveProgress(duration, duration)
+        assertEquals(0L, vm.startPositionMs())
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun measurementModeAlwaysStartsAtZero() = runTest(mainRule.dispatcher) {
+        savedAt(42_000)
+        val vm = newVm(measurement = true)
+        advanceUntilIdle()
+        vm.saveProgress(75_000, duration)
+        assertEquals(0L, vm.startPositionMs())
+    }
+
+    @Test
+    fun savesAreSerialisedInCallOrder() = runTest(mainRule.dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        repo.saveGate = gate
+        val vm = newVm()
+        advanceUntilIdle()
+
+        vm.saveProgress(10_000, duration)
+        vm.saveProgress(20_000, duration)
+        advanceUntilIdle()
+        assertTrue(repo.saved.isEmpty()) // first PUT is in flight, second waits for it
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(10_000L, 20_000L), repo.saved.map { it.positionMs })
     }
 }
