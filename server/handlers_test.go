@@ -42,7 +42,7 @@ func TestHealthzAndCatalog(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &vs); err != nil {
 		t.Fatal(err)
 	}
-	if len(vs) != 3 || vs[0].ID != "bbb" || vs[1].ID != "bipbop" || vs[2].ID != "tos" {
+	if len(vs) != 4 || vs[0].ID != "bbb" || vs[1].ID != "bipbop" || vs[2].ID != "bipbop-throttled" || vs[3].ID != "tos" {
 		t.Fatalf("unexpected catalog: %+v", vs)
 	}
 	for _, v := range vs {

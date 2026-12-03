@@ -1,0 +1,5 @@
+HLSMETRIC event=summary video=bipbop-throttled startup_ms=1922 bitrate_kbps=1268 height=432 switches=0 rebuffers=0 rebuffer_ms=0 dropped=0 played_ms=30232 completed=true est_kbps=3380 ps_join_ms=2993 ps_rebuffers=0 ps_rebuffer_ms=0
+HLSMETRIC event=summary video=bipbop-throttled startup_ms=1773 bitrate_kbps=1268 height=432 switches=0 rebuffers=0 rebuffer_ms=0 dropped=0 played_ms=30200 completed=true est_kbps=3053 ps_join_ms=2682 ps_rebuffers=0 ps_rebuffer_ms=0
+HLSMETRIC event=summary video=bipbop-throttled startup_ms=2221 bitrate_kbps=1268 height=432 switches=0 rebuffers=0 rebuffer_ms=0 dropped=3 played_ms=30234 completed=true est_kbps=3001 ps_join_ms=3346 ps_rebuffers=0 ps_rebuffer_ms=0
+HLSMETRIC event=summary video=bipbop-throttled startup_ms=1596 bitrate_kbps=1268 height=432 switches=0 rebuffers=0 rebuffer_ms=0 dropped=4 played_ms=30416 completed=true est_kbps=3000 ps_join_ms=2713 ps_rebuffers=0 ps_rebuffer_ms=0
+HLSMETRIC event=summary video=bipbop-throttled startup_ms=1708 bitrate_kbps=1268 height=432 switches=0 rebuffers=0 rebuffer_ms=0 dropped=1 played_ms=30114 completed=true est_kbps=3000 ps_join_ms=2769 ps_rebuffers=0 ps_rebuffer_ms=0
